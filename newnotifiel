@@ -1,0 +1,184 @@
+-- =====================================
+-- DISCORD WEBHOOK (OPCIONAL)
+-- =====================================
+local DISCORD_WEBHOOK = "https://discord.com/api/webhooks/1453128585597681686/fcZoEdPi7Yg33xNPErP-OHsn8Ynd8jIgspdswPNDpqciSyQ2DYSRECa9jFtpN4DpuNgt"
+
+-- =====================================
+-- RELAY URL (SEU REPLIT)
+-- =====================================
+local RELAY_URL = "https://277d166a-2ea0-4dc9-82e9-9029bec50e7c-00-10ma6yl68u9zm.riker.replit.dev"
+
+-- =====================================
+-- SERVICES
+-- =====================================
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+
+local request = (syn and syn.request) or http_request or request
+if not request then return end
+
+-- =====================================
+-- CONFIG
+-- =====================================
+local MIN_RATE = 500000 -- 500K/s
+
+-- =====================================
+-- UTIL (parseRate)
+-- =====================================
+local function parseRate(txt)
+    local n, s = txt:match("%$([%d%.]+)([KMB]?)/s")
+    if not n then return 0 end
+    n = tonumber(n)
+    if s == "K" then return n * 1e3 end
+    if s == "M" then return n * 1e6 end
+    if s == "B" then return n * 1e9 end
+    return n
+end
+
+-- =====================================
+-- SEND DISCORD (OPCIONAL LOG)
+-- =====================================
+local function sendDiscord(msg)
+    request({
+        Url = DISCORD_WEBHOOK,
+        Method = "POST",
+        Headers = {["Content-Type"]="application/json"},
+        Body = HttpService:JSONEncode({ content = msg })
+    })
+end
+
+-- =====================================
+-- PUSH PARA RELAY
+-- =====================================
+local function pushRelay(data)
+    request({
+        Url = RELAY_URL.."/push",
+        Method = "POST",
+        Headers = {["Content-Type"]="application/json"},
+        Body = HttpService:JSONEncode(data)
+    })
+end
+
+-- =====================================
+-- UI (TOPO DA TELA)
+-- =====================================
+local gui = Instance.new("ScreenGui", game.CoreGui)
+gui.ResetOnSpawn = false
+
+local frame = Instance.new("Frame", gui)
+frame.Size = UDim2.new(0, 420, 0, 90)
+frame.Position = UDim2.new(0.5, -210, 0, 20)
+frame.BackgroundColor3 = Color3.fromRGB(15,15,15)
+frame.Visible = false
+frame.BorderSizePixel = 0
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0,12)
+
+local label = Instance.new("TextLabel", frame)
+label.Size = UDim2.new(1, -20, 0, 45)
+label.Position = UDim2.new(0, 10, 0, 10)
+label.BackgroundTransparency = 1
+label.TextColor3 = Color3.new(1,1,1)
+label.TextWrapped = true
+label.TextScaled = true
+label.Font = Enum.Font.GothamBold
+
+local button = Instance.new("TextButton", frame)
+button.Size = UDim2.new(1, -20, 0, 25)
+button.Position = UDim2.new(0, 10, 0, 60)
+button.Text = "▶ ENTRAR NO SERVIDOR"
+button.TextScaled = true
+button.Font = Enum.Font.GothamBold
+button.BackgroundColor3 = Color3.fromRGB(60,130,255)
+button.TextColor3 = Color3.new(1,1,1)
+button.BorderSizePixel = 0
+Instance.new("UICorner", button).CornerRadius = UDim.new(0,10)
+
+local current
+
+button.MouseButton1Click:Connect(function()
+    if current then
+        TeleportService:TeleportToPlaceInstance(
+            current.placeId,
+            current.jobId,
+            player
+        )
+    end
+end)
+
+-- =====================================
+-- SCAN DO JOGO (O QUE JÁ FUNCIONA)
+-- =====================================
+local ignorar = {
+    Common=true, Rare=true, Epic=true,
+    Legendary=true, Mythic=true,
+    Diamond=true, Gold=true, Secret=true
+}
+
+for _, guiObj in ipairs(workspace:GetDescendants()) do
+    if not (guiObj:IsA("BillboardGui") or guiObj:IsA("SurfaceGui")) then continue end
+    if not guiObj.Enabled then continue end
+
+    local nome, rateTxt, maior = nil, nil, 0
+
+    for _, lbl in ipairs(guiObj:GetDescendants()) do
+        if lbl:IsA("TextLabel") then
+            local txt = lbl.ContentText ~= "" and lbl.ContentText or lbl.Text
+            if not txt then continue end
+
+            if txt:match("%$[%d%.]+[KMB]?/s") then
+                rateTxt = txt
+            elseif not txt:find("%$")
+            and not txt:find("/s")
+            and not ignorar[txt]
+            and #txt > maior then
+                maior = #txt
+                nome = txt
+            end
+        end
+    end
+
+    if nome and rateTxt and parseRate(rateTxt) >= MIN_RATE then
+        local data = {
+            nome = nome,
+            rate = rateTxt,
+            placeId = game.PlaceId,
+            jobId = game.JobId
+        }
+
+        -- envia pro Discord (log)
+        sendDiscord(
+            "🧠 **BRAINROT DETECTADO**\n"..
+            "**Nome:** "..nome.."\n"..
+            "**Produção:** "..rateTxt
+        )
+
+        -- envia pro RELAY (hub)
+        pushRelay(data)
+
+        task.wait(0.3)
+    end
+end
+
+-- =====================================
+-- LISTENER (CONSULTA O RELAY)
+-- =====================================
+task.spawn(function()
+    local lastJob
+    while true do
+        local res = request({ Url = RELAY_URL.."/last", Method = "GET" })
+        if res and res.Body then
+            local data = HttpService:JSONDecode(res.Body)
+            if data and data.jobId and data.jobId ~= lastJob then
+                lastJob = data.jobId
+                current = data
+                label.Text = "🧠 "..data.nome.." • "..data.rate
+                frame.Visible = true
+            end
+        end
+        task.wait(3)
+    end
+end)
+
+print("✅ Brainrot Hub ONLINE")
